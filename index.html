@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FRP Projects Map</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        dark: {
+                            900: '#121212',
+                            800: '#1e1e1e',
+                            700: '#2a2a2a',
+                            600: '#363636',
+                        }
+                    }
+                }
+            }
+        }
+        function formatCost(cost) {
+            if (!cost && cost !== 0) return 'N/A';
+            if (typeof cost === 'string') {
+                if (cost.startsWith('$')) return cost;
+                cost = cost.replace(/,/g, '');
+            }
+            const num = parseFloat(cost);
+            if (isNaN(num)) return 'N/A';
+            return '$' + num.toLocaleString('en-US') + (cost.toString().includes('Million') ? ' million' : '');
+        }
+    </script>
+    <style>
+        * {
+            font-family: 'Inter', sans-serif;
+        }
+        #map {
+            height: 100vh;
+            width: 100%;
+        }
+        .leaflet-tooltip {
+            font-size: 0.8rem;
+            background: rgba(30, 30, 30, 0.9);
+            border: 1px solid #333131;
+            color: white;
+        }
+        .legend i {
+            width: 18px;
+            height: 18px;
+            display: inline-block;
+            margin-right: 5px;
+            border-radius: 50%;
+            vertical-align: middle;
+        }
+        .scrollbar-hide::-webkit-scrollbar {
+            display: none;
+        }
+        .mapboxgl-popup-content {
+            background: rgba(255,255,255,0.95) !important;
+            border-radius: 8px !important;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15) !important;
+        }
+    </style>
+</head>
+<body class="bg-dark-900 text-gray-200 flex h-screen overflow-hidden">
+    <div class="absolute bottom-4 left-4 z-[1000]">
+        <div class="bg-white bg-opacity-90 rounded-sm shadow-md p-3 text-md text-gray-700">
+            <div>Created by <span class="font-semibold">Abdullah Al Faruk</span> and <span class="font-semibold">Pretom Sarkar</span></div>
+        </div>
+    </div>
+    <div class="absolute top-4 left-12 z-[1000]">
+        <button id="reset-map" class="bg-gray-800 text-white px-4 py-2 rounded-sm shadow-md hover:bg-gray-700">
+            Reset Map
+        </button>
+    </div>
+    <div class="w-[70%] h-full">
+        <div id="map" class="h-full"></div>
+    </div>
+    <div class="w-[30%] h-full bg-dark-800 flex flex-col border-l border-dark-600 overflow-hidden">
+        <div class="p-4 border-b border-dark-600">
+            <h1 class="text-xl font-bold text-gray-100">FRP Projects Map</h1>
+            <p class="text-sm text-gray-400">Click on a project marker to view details</p>
+        </div>
+        <div id="empty-state" class="flex-1 flex flex-col items-center justify-center p-6 text-center">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-16 w-16 text-gray-500 mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+            <h3 class="text-lg font-medium text-gray-300">No Project Selected</h3>
+            <p class="mt-2 text-sm text-gray-500">Click on any project marker to display detailed information</p>
+        </div>
+        <div id="project-details" class="hidden flex-1 overflow-y-auto scrollbar-hide p-4"></div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+    
+    <script>
+        const map = L.map('map', {
+            worldCopyJump: false,
+            minZoom: 2,
+            maxZoom: 8,
+            maxBounds: [
+                [-90, -180],  
+                [90, 180]     
+            ],
+            maxBoundsViscosity: 1.0
+        }).setView([20, 0], 2);
+
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+            noWrap: true,
+            subdomains: 'abcd',
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+        }).addTo(map);
+
+        document.getElementById('reset-map').addEventListener('click', function() {
+            map.setView([20, 0], 2);
+        });
+
+        const frpColors = {
+            'GFRP': '#4b5e40',
+            'CFRP': '#2f4f4f',
+            'BFRP': '#5a3f37',
+            'AFRP': '#2f2f4f',
+            'FRP': '#1a3c34'
+        };
+
+        function parseCoordinate(coord) {
+            if (!coord) return null;
+            if (typeof coord === 'number') return coord;
+            if (!isNaN(coord)) return parseFloat(coord);
+            const matches = coord.toString().match(/(-?\d+\.\d+)/);
+            return matches ? parseFloat(matches[1]) : null;
+        }
+
+        function formatNumber(num) {
+            if (!num || isNaN(num)) return 'N/A';
+            if (typeof num === 'string' && num.startsWith('$')) {
+                return num;
+            }
+            return '$' + num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+        }
+
+        function showProjectDetails(project) {
+            const emptyState = document.getElementById('empty-state');
+            const detailsContainer = document.getElementById('project-details');
+            emptyState.classList.add('hidden');
+            detailsContainer.classList.remove('hidden');
+            const cleanProject = {};
+            Object.keys(project).forEach(key => {
+                cleanProject[key.trim()] = project[key];
+            });
+            detailsContainer.innerHTML = `
+                <div class="mb-6">
+                    <h2 class="text-xl font-bold text-gray-100 mb-1">${cleanProject['Project Name'] || 'Unnamed Project'}</h2>
+                    <p class="text-gray-400">${cleanProject['Project Location'] || ''} ${cleanProject['Project Country'] || ''}</p>
+                </div>
+                ${cleanProject['Project Photo'] ? `
+                <div class="mb-4 rounded-lg overflow-hidden">
+                    <img src="${cleanProject['Project Photo']}" alt="Project Photo" class="w-full h-auto object-cover">
+                </div>` : ''}
+                <div class="grid grid-cols-1 gap-4">
+                    <div class="bg-dark-700 p-4 rounded-lg">
+                        <h3 class="font-medium text-gray-300 mb-3 border-b border-dark-600 pb-2">Project Information</h3>
+                        <div class="grid grid-cols-2 gap-3 text-sm">
+                            <div>
+                                <p class="text-gray-400">Project State</p>
+                                <p class="text-gray-200">${cleanProject['Project State'] || 'N/A'}</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-400">Coordinates</p>
+                                <p class="text-gray-200">${cleanProject['Latitude(degree°)']}, ${cleanProject['Longitude(degree°)']}</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-400">Project Years</p>
+                                <p class="text-gray-200">${cleanProject['Project Year (Start-End)'] || 'N/A'}</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-400">Project Cost</p>
+                                <p class="text-gray-200">${formatCost(cleanProject['Project Cost (Million)'])}</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-400">Consultant</p>
+                                <p class="text-gray-200">${cleanProject['Project Consultant'] || 'N/A'}</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="bg-dark-700 p-4 rounded-lg">
+                        <h3 class="font-medium text-gray-300 mb-3 border-b border-dark-600 pb-2">FRP Specifications</h3>
+                        <div class="grid grid-cols-2 gap-3 text-sm">
+                            <div>
+                                <p class="text-gray-400">FRP Type</p>
+                                <p class="text-gray-200">${cleanProject['FRP Type'] || 'N/A'}</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-400">Material Specification</p>
+                                <p class="text-gray-200">${cleanProject['FRP Material specification'] || 'N/A'}</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-400">Tensile Strength</p>
+                                <p class="text-gray-200">${cleanProject['Tensile strength (σ), Mpa'] || 'N/A'} MPa</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-400">Modulus of Elasticity</p>
+                                <p class="text-gray-200">${cleanProject['Modulus of Elasticity (E), Gpa'] || 'N/A'} GPa</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="bg-dark-700 p-4 rounded-lg">
+                        <h3 class="font-medium text-gray-300 mb-3 border-b border-dark-600 pb-2">Pile Foundation</h3>
+                        <div class="grid grid-cols-2 gap-3 text-sm">
+                            <div>
+                                <p class="text-gray-400">Specification</p>
+                                <p class="text-gray-200">${cleanProject['Pile Foundation specification'] || 'N/A'}</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-400">Materials</p>
+                                <p class="text-gray-200">${cleanProject['Pile Materials'] || 'N/A'}</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-400">Length</p>
+                                <p class="text-gray-200">${cleanProject['Pile length (m)'] || 'N/A'} m</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-400">Diameter</p>
+                                <p class="text-gray-200">${cleanProject['Pile Diameter (mm)'] || 'N/A'} mm</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-400">Pile Cap</p>
+                                <p class="text-gray-200">${cleanProject['Pile Cap'] || 'N/A'}</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-400">Main Bar</p>
+                                <p class="text-gray-200">${cleanProject['Main Bar (mm)'] || 'N/A'}</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-400">Stirrup</p>
+                                <p class="text-gray-200">${cleanProject['Stirrup'] || 'N/A'}</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="bg-dark-700 p-4 rounded-lg">
+                        <h3 class="font-medium text-gray-300 mb-3 border-b border-dark-600 pb-2">Structural Details</h3>
+                        <div class="grid grid-cols-1 gap-3 text-sm">
+                            <div>
+                                <p class="text-gray-400">Super Structure Type</p>
+                                <p class="text-gray-200">${cleanProject['Super Structure Type'] || 'N/A'}</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-400">Loading Type</p>
+                                <p class="text-gray-200">${cleanProject['Loading Type'] || 'N/A'}</p>
+                            </div>
+                            <div>
+                                <p class="text-gray-400">Applied Load</p>
+                                <p class="text-gray-200">${cleanProject['Applied Load on Pile (kN)'] || 'N/A'} kN</p>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="bg-dark-700 p-4 rounded-lg">
+                        <h3 class="font-medium text-gray-300 mb-3 border-b border-dark-600 pb-2">References</h3>
+                        <div class="flex flex-col gap-2 text-sm">
+                            ${cleanProject['Reference 1'] ? `<a href="${cleanProject['Reference 1']}" target="_blank" class="text-blue-400 hover:text-blue-300 hover:underline">Reference 1</a>` : ''}
+                            ${cleanProject['Reference 2'] ? `<a href="${cleanProject['Reference 2']}" target="_blank" class="text-blue-400 hover:text-blue-300 hover:underline">Reference 2</a>` : ''}
+                            ${cleanProject['Reference 3'] ? `<a href="${cleanProject['Reference 3']}" target="_blank" class="text-blue-400 hover:text-blue-300 hover:underline">Reference 3</a>` : ''}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function loadData() {
+            Papa.parse("frp_projects.csv", {
+                download: true,
+                header: true,
+                skipEmptyLines: true,
+                complete: function(results) {
+                    const projects = results.data;
+                    const markers = L.layerGroup().addTo(map);
+                    projects.forEach(project => {
+                        const cleanProject = {};
+                        Object.keys(project).forEach(key => {
+                            cleanProject[key.trim()] = project[key];
+                        });
+                        const lat = parseCoordinate(cleanProject['Latitude(degree°)']);
+                        const lng = parseCoordinate(cleanProject['Longitude(degree°)']);
+                        if (isNaN(lat) || isNaN(lng)) {
+                            console.warn('Invalid coordinates for project:', cleanProject['Project Name']);
+                            return;
+                        }
+                        const cost = parseFloat(cleanProject['Project Cost (Million)']) || 0;
+                        const radius = Math.max(10, Math.sqrt(cost) * 4); // Increased bubble size
+                        const frpType = cleanProject['FRP Type'] || 'FRP';
+                        const color = frpColors[frpType] || '#4b5563';
+                        const circle = L.circleMarker([lat, lng], {
+                            radius: radius,
+                            fillColor: color,
+                            color: '#e5e7eb',
+                            weight: 1,
+                            opacity: 1,
+                            fillOpacity: 0.8
+                        });
+                        circle.on('click', function() {
+                            showProjectDetails(cleanProject);
+                            circle.setStyle({
+                                color: '#fbbf24',
+                                weight: 3
+                            });
+                        });
+                        circle.bindTooltip(`
+                            <div class="font-medium">${cleanProject['Project Name'] || 'Project'}</div>
+                            <div class="text-xs">${frpType} | ${cleanProject['Project Country'] || ''}</div>
+                        `);
+                        markers.addLayer(circle);
+                    });
+                    const bounds = markers.getBounds();
+                    if (bounds.isValid()) {
+                        map.fitBounds(bounds, { padding: [50, 50] });
+                    }
+                    const legend = L.control({ position: 'bottomright' });
+                    legend.onAdd = function() {
+                        const div = L.DomUtil.create('div', 'legend bg-dark-800 text-gray-200 p-3 rounded-lg shadow-lg');
+                        div.innerHTML = '<h4 class="text-sm font-medium mb-2">FRP Type</h4>';
+                        for (const type in frpColors) {
+                            div.innerHTML += `
+                                <div class="text-xs mb-1">
+                                    <i style="background:${frpColors[type]}"></i>
+                                    ${type}
+                                </div>
+                            `;
+                        }
+                        return div;
+                    };
+                    legend.addTo(map);
+                },
+                error: function(error) {
+                    console.error("Error loading CSV:", error);
+                }
+            });
+        }
+        document.addEventListener('DOMContentLoaded', loadData);
+    </script>
+</body>
+</html>
